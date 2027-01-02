@@ -13,9 +13,10 @@
 import nodeIcal, { type CalendarComponent, type CalendarResponse, type VEvent } from "node-ical";
 import { debug, error, getCalendars, warn } from "./config.js";
 import { getActiveEvents } from "./lib/homey/get-active-events.js";
+import { parseIncludeOnlyPattern } from "./lib/homey/include-only-pattern.js";
 
 import type { CalendarEvent } from "./types/IcalCalendar.js";
-import type { IcalCalendarImport } from "./types/IcalCalendarImport.js";
+import type { IcalCalendarImport, IncludeOnlyPattern, IncludeOnlyPatternParseResult } from "./types/IcalCalendarImport.js";
 
 (async () => {
   const calendars: IcalCalendarImport[] = await getCalendars();
@@ -43,12 +44,31 @@ import type { IcalCalendarImport } from "./types/IcalCalendarImport.js";
       console.log(data);
     }
 
+    const includeOnlyPatternResult: IncludeOnlyPatternParseResult = parseIncludeOnlyPattern(
+      calendar.options.includeOnlyPattern?.type,
+      calendar.options.includeOnlyPattern?.property,
+      calendar.options.includeOnlyPattern?.text,
+      calendar.options.includeOnlyPattern?.enabled
+    );
+    if (!includeOnlyPatternResult.ok) {
+      warn(`Calendar '${calendar.name}': ${includeOnlyPatternResult.error}. Include only filter is ignored and all active events will be imported`);
+    }
+    const includeOnlyPattern: IncludeOnlyPattern | null = includeOnlyPatternResult.ok ? includeOnlyPatternResult.value : null;
+    if (includeOnlyPattern !== null) {
+      warn(
+        `Include only pattern is configured for calendar '${calendar.name}': Only events where '${includeOnlyPattern.property}' '${includeOnlyPattern.type}' '${includeOnlyPattern.text}' will be imported!`
+      );
+    } else if (calendar.options.includeOnlyPattern?.enabled !== undefined && !calendar.options.includeOnlyPattern.enabled) {
+      warn(`getEvents: Include only pattern is configured but disabled for calendar '${calendar.name}': All events will be imported!`);
+    }
+
     const activeData: CalendarEvent[] = getActiveEvents(
       calendar.tz,
       values,
       calendar.eventLimit,
       calendar.logProperties,
-      calendar.options.showLuxonDebugInfo || false
+      calendar.options.showLuxonDebugInfo || false,
+      includeOnlyPattern
     );
 
     if (showOnlyTheseUids.length > 0) {

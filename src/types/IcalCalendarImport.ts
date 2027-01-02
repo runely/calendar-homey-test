@@ -66,7 +66,7 @@ export type IcalCalendarImport = {
     isLocalFile?: boolean;
     downloadIcs?: boolean;
     filterIcs?: boolean;
-    includeEventsWhereDescriptionHas?: string;
+    includeOnlyPattern?: IncludeOnlyPattern;
     saveFilteredIcs?: boolean;
     saveAll?: boolean;
     saveActive?: boolean;
@@ -80,3 +80,32 @@ export type IcalCalendarImport = {
   logProperties: IcalCalendarLogProperty[];
   tz: string;
 };
+
+export type IncludeOnlyPatternType = "includes" | "not-includes" | "starts-with" | "ends-with" | "equals" | "not-equals";
+
+export type IncludeOnlyPatternProperty = "description" | "summary" | "location";
+
+export type IncludeOnlyPattern = {
+  enabled?: boolean;
+  type: IncludeOnlyPatternType;
+  property: IncludeOnlyPatternProperty;
+  text: string;
+};
+
+export type IncludeOnlyPatternEventResult =
+  | {
+      decision: "MissingPropertyWithNegativeMatchType";
+    }
+  | {
+      decision: "MissingPropertyWithPositiveMatchType";
+    }
+  | {
+      decision: "PropertyExists";
+      result: boolean;
+    }
+  | {
+      decision: "PropertyError";
+      error: string;
+    };
+
+export type IncludeOnlyPatternParseResult = { ok: true; value: IncludeOnlyPattern | null } | { ok: false; error: string };

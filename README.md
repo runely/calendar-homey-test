@@ -126,13 +126,15 @@ If you want to use a local *.ics file instead of downloading it from the given U
 2. Change `isLocalFile` from **false** to **true**
 3. Make sure the `uri` property points to the full path of the local *.ics file you want to use
 
-You can choose to import only events that have a certain word or phrase in the `description` field of the event:
+You can choose to import only events that match a filter criteria for `description`, `location` or `summary` field of the event:
 
 1. Open `calendars.json` and find the calendar you want to adjust
-2. Add the word or phrase (the match is case-sensitive) to the `includeEventsWhereDescriptionHas` property
-3. Keep in mind:
-   1. If `includeEventsWhereDescriptionHas` is not present or set to an empty string, all events WILL be included
-   2. If the `description` field is not present, the event will NOT be included
+2. Add an object with the key `includeOnlyPattern`:
+   1. Add a string entry for `text`, which will be the string to match for
+   2. Add a string entry for `type`, which must be one of `includes`, `not-includes`, `starts-with`, `ends-with`, `equals` or `not-equals`
+   3. Add a string entry for `property`, which must be one of `description`, `location` or `summary`
+   4. Optionally add a boolean entry for `enabled`. A valid filter is treated as enabled unless `enabled` is specifically set to **false**
+3. Keep in mind that if `includeOnlyPattern` is not present or any of its keys is not present/valid, all events WILL be included
 
 Print all events to console:
 

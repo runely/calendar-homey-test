@@ -5,13 +5,19 @@ import nodeICal from "node-ical";
 import { dataInfo, debug, error, info, warn } from "../../config.js";
 
 import type { BusyStatus, CalendarEvent } from "../../types/IcalCalendar.js";
-import type { IcalCalendarLimit, IcalCalendarLogProperty } from "../../types/IcalCalendarImport.js";
+import type {
+  IcalCalendarLimit,
+  IcalCalendarLogProperty,
+  IncludeOnlyPattern,
+  IncludeOnlyPatternEventResult
+} from "../../types/IcalCalendarImport.js";
 
 import { getDateTime, getZonedDateTime, guessTimezone } from "../luxon-fns.js";
 
 import { extractFreeBusy } from "./extract-freebusy.js";
 import { extractMeetingUrl } from "./extract-meeting-url.js";
 import { hasData } from "./has-data.js";
+import { shouldIncludeEvent } from "./should-include-event.js";
 
 const untilRegexp = /UNTIL=(\d{8}T\d{6})/;
 
@@ -23,6 +29,13 @@ const convertToText = (prop: string, value: ParameterValue | undefined, uid: str
 
   if (typeof value === "string") {
     return value;
+  }
+
+  if (!("val" in value)) {
+    error(
+      `getActiveEvents/convertToText - '${prop}' should have params, but are missing val of ParameterValue on '${uid}'! Raw value: '${JSON.stringify(value)}'`
+    );
+    throw new Error(`'${prop}' should have params, but are missing val of ParameterValue on '${uid}'!`);
   }
 
   warn(`getActiveEvents/convertToText - '${prop}' has params. Using 'val' of ParameterValue for '${uid}':`, JSON.stringify(value));
@@ -159,12 +172,40 @@ const filterOutUnwantedEvents = (
   return filteredEvents;
 };
 
+const shouldIncludeEventChecker = (event: VEvent, eventUid: string, includeOnlyPattern: IncludeOnlyPattern): boolean => {
+  const shouldIncludeResult: IncludeOnlyPatternEventResult = shouldIncludeEvent(event, includeOnlyPattern);
+
+  if (shouldIncludeResult.decision === "MissingPropertyWithNegativeMatchType") {
+    warn(
+      `getActiveEvents/shouldIncludeEventChecker: ${includeOnlyPattern.property} property field is not present on ${eventUid} but it still satisfies on '${includeOnlyPattern.type}' '${includeOnlyPattern.text}'`
+    );
+    return true;
+  }
+
+  if (shouldIncludeResult.decision === "MissingPropertyWithPositiveMatchType") {
+    warn(
+      `getActiveEvents/shouldIncludeEventChecker: ${includeOnlyPattern.property} property field is not present on ${eventUid} and will be skipped`
+    );
+    return false;
+  }
+
+  if (shouldIncludeResult.decision === "PropertyExists") {
+    return shouldIncludeResult.result;
+  }
+
+  error(
+    `getActiveEvents/shouldIncludeEventChecker: Failed to match value field '${includeOnlyPattern.property}' on ${eventUid}: ${shouldIncludeResult.error}. Event will be skipped`
+  );
+  return false;
+};
+
 export const getActiveEvents = (
   timezone: string | undefined,
   data: (CalendarComponent | undefined)[],
   eventLimit: IcalCalendarLimit,
   logProperties: IcalCalendarLogProperty[],
   showLuxonDebugInfo: boolean, // same as logAllEvents in calendar-homey
+  includeOnlyPattern: IncludeOnlyPattern | null,
   eventStartThreshold?: IcalCalendarLimit
 ): CalendarEvent[] => {
   const usedTZ: string = timezone || guessTimezone();
@@ -179,6 +220,8 @@ export const getActiveEvents = (
   const events: CalendarEvent[] = [];
   let recurrenceEventCount: number = 0;
   let regularEventCount: number = 0;
+  let skippedRecurrenceEventCount: number = 0;
+  let skippedRegularEventCount: number = 0;
 
   debug(
     `getActiveEvents: Using timezone '${usedTZ}' -- Event start threshold: ${eventStartThresholdDuration.toISO()} -- Event limit start: '${eventLimitStart.toFormat("dd.MM.yyyy HH:mm:ss")}' -- Event limit end: '${eventLimitEnd.toFormat("dd.MM.yyyy HH:mm:ss")}' -- logPropertiesCount: ${logProperties.length}`
@@ -202,17 +245,25 @@ export const getActiveEvents = (
       continue;
     }
 
-    const fixedEventUids: Set<string> = new Set();
+    const fixedEvents: Set<VEvent> = new Set();
 
     for (const eventInstance of eventInstances) {
-      if (!fixedEventUids.has(eventInstance.event.uid)) {
+      if (!fixedEvents.has(eventInstance.event)) {
         // set properties to be text value IF it's an object
         eventInstance.event.uid = convertToText("uid", eventInstance.event.uid, eventInstance.event.uid);
-        eventInstance.event.summary = convertToText("summary", eventInstance.summary, eventInstance.event.uid);
-        eventInstance.event.location = convertToText("location", eventInstance.event.location, eventInstance.event.uid);
-        eventInstance.event.description = convertToText("description", eventInstance.event.description, eventInstance.event.uid);
 
-        fixedEventUids.add(eventInstance.event.uid);
+        // @ts-expect-error - According to RFC-5545, summary is NOT required. Still node-ical makes it required
+        eventInstance.event.summary =
+          eventInstance.summary === undefined ? undefined : convertToText("summary", eventInstance.summary, eventInstance.event.uid);
+        eventInstance.event.location =
+          eventInstance.event.location === undefined ? undefined : convertToText("location", eventInstance.event.location, eventInstance.event.uid);
+        eventInstance.event.description =
+          eventInstance.event.description === undefined
+            ? undefined
+            : convertToText("description", eventInstance.event.description, eventInstance.event.uid);
+
+        // make sure not to convert the same eventInstance.event multiple times
+        fixedEvents.add(eventInstance.event);
       }
 
       eventInstance.summary = eventInstance.event.summary; // ensure eventInstance summary is converted to text as well
@@ -256,14 +307,19 @@ export const getActiveEvents = (
       }
 
       if (eventInstance.isRecurring) {
-        recurrenceEventCount++;
-
         // NOTE: IF toISODate fails, fallback month will be a single digit IF month is < 10
         const startDateIso: string = startDate.toISODate() || `${startDate.year}-${startDate.month}-${startDate.day}`;
         const recurringEventUid = `${eventInstance.event.uid}_${startDateIso}`;
 
+        if (includeOnlyPattern && !shouldIncludeEventChecker(eventInstance.event, recurringEventUid, includeOnlyPattern)) {
+          skippedRecurrenceEventCount++;
+          continue;
+        }
+
+        recurrenceEventCount++;
+
         info(
-          `getActiveEvents - Recurrence Summary: '${eventInstance.summary}' -- Start: '${startDate.toFormat("dd.MM.yyyy HH:mm:ss")}' (${startDate.toISO()} (${startDate.zoneName})) -- End: '${endDate.toFormat("dd.MM.yyyy HH:mm:ss")}' (${endDate.toISO()} (${endDate.zoneName})) -- UID: '${recurringEventUid}' -- DateType: '${eventInstance.isFullDay ? "FULL DAY" : "PARTIAL DAY"}'`
+          `getActiveEvents - Recurrence Summary: '${eventInstance.summary}' -- Start: '${startDate.toFormat("dd.MM.yyyy HH:mm:ss")}' (${startDate.toISO()} (${startDate.zoneName})) -- End: '${endDate.toFormat("dd.MM.yyyy HH:mm:ss")}' (${endDate.toISO()} (${endDate.zoneName})) -- UID: '${recurringEventUid}' -- DateType: '${eventInstance.isFullDay ? "FULL DAY" : "PARTIAL DAY"}'${includeOnlyPattern ? ` -- includeOnlyPattern ('${includeOnlyPattern.property}' '${includeOnlyPattern.type}' '${includeOnlyPattern.text}') : ${includeOnlyPattern.property} = '${eventInstance.event[includeOnlyPattern.property]}'` : ""}`
         );
 
         events.push(createNewEvent(eventInstance.event, startDate, endDate, recurringEventUid, eventInstance.isFullDay));
@@ -271,17 +327,24 @@ export const getActiveEvents = (
         continue;
       }
 
+      if (includeOnlyPattern && !shouldIncludeEventChecker(eventInstance.event, eventInstance.event.uid, includeOnlyPattern)) {
+        skippedRegularEventCount++;
+        continue;
+      }
+
       regularEventCount++;
 
       info(
-        `getActiveEvents - Summary: '${eventInstance.summary}' -- Start: '${startDate.toFormat("dd.MM.yyyy HH:mm:ss")}' (${startDate.toISO()} (${startDate.zoneName})) -- End: '${endDate.toFormat("dd.MM.yyyy HH:mm:ss")}' (${endDate.toISO()} (${endDate.zoneName})) -- UID: '${eventInstance.event.uid}' -- DateType: '${eventInstance.isFullDay ? "FULL DAY" : "PARTIAL DAY"}'`
+        `getActiveEvents - Summary: '${eventInstance.summary}' -- Start: '${startDate.toFormat("dd.MM.yyyy HH:mm:ss")}' (${startDate.toISO()} (${startDate.zoneName})) -- End: '${endDate.toFormat("dd.MM.yyyy HH:mm:ss")}' (${endDate.toISO()} (${endDate.zoneName})) -- UID: '${eventInstance.event.uid}' -- DateType: '${eventInstance.isFullDay ? "FULL DAY" : "PARTIAL DAY"}'${includeOnlyPattern ? ` -- includeOnlyPattern ('${includeOnlyPattern.property}' '${includeOnlyPattern.type}' '${includeOnlyPattern.text}') : ${includeOnlyPattern.property} = '${eventInstance.event[includeOnlyPattern.property]}'` : ""}`
       );
 
       events.push(createNewEvent(eventInstance.event, startDate, endDate, eventInstance.event.uid, eventInstance.isFullDay));
     }
   }
 
-  debug(`get-active-events: Recurrences: ${recurrenceEventCount} -- Regulars: ${regularEventCount}`);
+  debug(
+    `get-active-events: Recurrences: ${recurrenceEventCount} -- Regulars: ${regularEventCount} -- SkippedRecurrences: ${skippedRecurrenceEventCount} -- SkippedRegulars: ${skippedRegularEventCount}`
+  );
 
   return events;
 };

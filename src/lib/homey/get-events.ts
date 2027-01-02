@@ -3,36 +3,15 @@ import { join } from "node:path";
 import nodeIcal, { type CalendarComponent, type CalendarResponse } from "node-ical";
 import { debug, error, info, warn } from "../../config.js";
 import type { Calendar, CalendarEvent } from "../../types/IcalCalendar.js";
-import type { IcalCalendarImport } from "../../types/IcalCalendarImport.js";
+import type { IcalCalendarImport, IncludeOnlyPattern, IncludeOnlyPatternParseResult } from "../../types/IcalCalendarImport.js";
 import { downloadIcsFile } from "../debug/download-ics-file.js";
 import { saveIcsFile } from "../debug/save-ics-file.js";
 import { getActiveEvents } from "./get-active-events.js";
 import { getFilteredIcsContent } from "./get-filtered-ics-content.js";
+import { parseIncludeOnlyPattern } from "./include-only-pattern.js";
 
 const createDateFilename = (name: string, date: Date): string => {
   return `${name}_${date.getDate()}.${date.getMonth() + 1}.${date.getFullYear()}`;
-};
-
-const getAllValuesOrIncludedOnly = (values: (CalendarComponent | undefined)[], includeEventsWhereDescriptionHas?: string): (CalendarComponent | undefined)[] => {
-  if (typeof includeEventsWhereDescriptionHas !== "string" || includeEventsWhereDescriptionHas.length === 0) {
-    return values;
-  }
-
-  return values.filter((value: CalendarComponent | undefined) => {
-    if (value === undefined || value.type !== "VEVENT") {
-      return true;
-    }
-
-    if (value.description === undefined) {
-      return false;
-    }
-
-    if (typeof value.description === "string") {
-      return value.description.includes(includeEventsWhereDescriptionHas);
-    }
-
-    return value.description.val.includes(includeEventsWhereDescriptionHas);
-  });
 };
 
 const getNodeIcalContent = async (
@@ -186,14 +165,31 @@ export const getEvents = async (calendarsItem: IcalCalendarImport): Promise<Cale
       printEventsByUids(data, values, options.printEventByUIDs);
     }
 
-    const allValuesOrIncludedOnly: (CalendarComponent | undefined)[] = getAllValuesOrIncludedOnly(values, options.includeEventsWhereDescriptionHas);
+    const includeOnlyPatternResult: IncludeOnlyPatternParseResult = parseIncludeOnlyPattern(
+      options.includeOnlyPattern?.type,
+      options.includeOnlyPattern?.property,
+      options.includeOnlyPattern?.text,
+      options.includeOnlyPattern?.enabled
+    );
+    if (!includeOnlyPatternResult.ok) {
+      warn(`getEvents: Calendar '${name}': ${includeOnlyPatternResult.error}. Include only filter is ignored and all active events will be imported`);
+    }
+    const includeOnlyPattern: IncludeOnlyPattern | null = includeOnlyPatternResult.ok ? includeOnlyPatternResult.value : null;
+    if (includeOnlyPattern !== null) {
+      warn(
+        `getEvents: Include only pattern is configured for calendar '${name}': Only events where '${includeOnlyPattern.property}' '${includeOnlyPattern.type}' '${includeOnlyPattern.text}' will be imported!`
+      );
+    } else if (options.includeOnlyPattern?.enabled !== undefined && !options.includeOnlyPattern.enabled) {
+      warn(`getEvents: Include only pattern is configured but disabled for calendar '${name}': All events will be imported!`);
+    }
 
     const activeEvents: CalendarEvent[] = getActiveEvents(
       tz,
-      allValuesOrIncludedOnly,
+      values,
       eventLimit,
       logProperties,
       options.showLuxonDebugInfo || false,
+      includeOnlyPattern,
       options.eventStartThreshold
     );
     const totalEventsSize: number = new Blob([JSON.stringify(data)]).size / 1000;
