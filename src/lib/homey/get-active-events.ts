@@ -288,7 +288,6 @@ export const getActiveEvents = (
         loggedEventUids.add(eventInstance.event.uid);
       }
 
-      dataInfo("getActiveEvents - Original event start / end :", eventInstance.start.toISOString(), eventInstance.end.toISOString());
       const startDate: DateTime<true> | null = getDateTime(
         eventInstance.start,
         eventInstance.event.start.tz,
@@ -299,6 +298,7 @@ export const getActiveEvents = (
       const endDate: DateTime<true> | null = getDateTime(eventInstance.end, eventEndTz, usedTZ, eventInstance.isFullDay, !showLuxonDebugInfo);
 
       if (!startDate || !endDate) {
+        dataInfo("getActiveEvents - Original event start / end :", eventInstance.start.toISOString(), eventInstance.end.toISOString());
         error(
           `getActiveEvents - start (${startDate}) and/or end (${endDate}) is invalid on '${eventInstance.summary}' (${eventInstance.event.uid}). Skipping this event`
         );
@@ -318,6 +318,7 @@ export const getActiveEvents = (
 
         recurrenceEventCount++;
 
+        dataInfo("getActiveEvents - Original event start / end :", eventInstance.start.toISOString(), eventInstance.end.toISOString());
         info(
           `getActiveEvents - Recurrence Summary: '${eventInstance.summary}' -- Start: '${startDate.toFormat("dd.MM.yyyy HH:mm:ss")}' (${startDate.toISO()} (${startDate.zoneName})) -- End: '${endDate.toFormat("dd.MM.yyyy HH:mm:ss")}' (${endDate.toISO()} (${endDate.zoneName})) -- UID: '${recurringEventUid}' -- DateType: '${eventInstance.isFullDay ? "FULL DAY" : "PARTIAL DAY"}'${includeOnlyPattern ? ` -- includeOnlyPattern ('${includeOnlyPattern.property}' '${includeOnlyPattern.type}' '${includeOnlyPattern.text}') : ${includeOnlyPattern.property} = '${eventInstance.event[includeOnlyPattern.property]}'` : ""}`
         );
@@ -334,6 +335,7 @@ export const getActiveEvents = (
 
       regularEventCount++;
 
+      dataInfo("getActiveEvents - Original event start / end :", eventInstance.start.toISOString(), eventInstance.end.toISOString());
       info(
         `getActiveEvents - Summary: '${eventInstance.summary}' -- Start: '${startDate.toFormat("dd.MM.yyyy HH:mm:ss")}' (${startDate.toISO()} (${startDate.zoneName})) -- End: '${endDate.toFormat("dd.MM.yyyy HH:mm:ss")}' (${endDate.toISO()} (${endDate.zoneName})) -- UID: '${eventInstance.event.uid}' -- DateType: '${eventInstance.isFullDay ? "FULL DAY" : "PARTIAL DAY"}'${includeOnlyPattern ? ` -- includeOnlyPattern ('${includeOnlyPattern.property}' '${includeOnlyPattern.type}' '${includeOnlyPattern.text}') : ${includeOnlyPattern.property} = '${eventInstance.event[includeOnlyPattern.property]}'` : ""}`
       );
